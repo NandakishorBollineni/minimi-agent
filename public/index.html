@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A chat agent with one tool: web search</title>
+<style>
+  :root{--paper:#f7f6f2;--ink:#12151a;--muted:#5b626c;--line:#dcd8cd;--card:#fff;--accent:#1f3f6b;--soft:#e9eef6;--bad:#8f2f1e;--bad-soft:#fbeee9;--ok:#1d6b4f;--ok-soft:#e9f4ee;--warn:#8a5a10;--warn-soft:#fbf3e2}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:22px 20px 40px}
+  header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-bottom:1px solid var(--line);padding-bottom:10px}
+  h1{margin:0;font-size:17px;letter-spacing:-.01em}
+  .meta{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+  .log{margin:18px 0 0;display:flex;flex-direction:column;gap:14px}
+  .turn{max-width:96%}
+  .turn.user{align-self:flex-end;background:var(--soft);border:1px solid #ccd9ea;border-radius:12px;padding:9px 13px;font-size:14.5px}
+  .turn.agent{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .answer{white-space:pre-wrap;font-size:15px}
+  .foot{margin-top:9px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:11.5px;color:var(--muted)}
+  .pill{font:600 10px ui-monospace,monospace;padding:2px 7px;border-radius:4px;letter-spacing:.03em;text-transform:uppercase}
+  .pill.recall{background:var(--soft);color:var(--accent)}
+  .pill.recheck{background:var(--warn-soft);color:var(--warn)}
+  .pill.fresh{background:var(--ok-soft);color:var(--ok)}
+  .pill.refusal{background:var(--bad-soft);color:var(--bad)}
+  .srcs{margin-top:7px;border-top:1px solid #efede6;padding-top:7px;display:flex;flex-direction:column;gap:4px}
+  .srcs a{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--accent);text-decoration:none;overflow-wrap:anywhere}
+  .srcs span{font-size:11px;color:var(--muted)}
+  .status{font:11.5px ui-monospace,monospace;color:var(--muted);min-height:16px;margin-top:12px}
+  form{position:sticky;bottom:0;background:var(--paper);padding-top:10px;display:flex;gap:8px;border-top:1px solid var(--line);margin-top:14px}
+  input[type=text]{flex:1;font:14.5px inherit;padding:11px 12px;border:1px solid #c9c5b9;border-radius:9px;background:#fff}
+  button{font:600 13.5px inherit;padding:11px 16px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:9px;cursor:pointer}
+  button[disabled]{opacity:.5;cursor:default}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px}
+  .hint code{font:11.5px ui-monospace,monospace;background:#efede6;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>One tool: web search</h1>
+    <div class="meta" id="health">connecting…</div>
+  </header>
+
+  <div class="log" id="log"></div>
+  <div class="status" id="status"></div>
+
+  <form id="form">
+    <input id="input" type="text" autocomplete="off" placeholder="Ask something. Or ask what you asked before." />
+    <button id="send" type="submit">Send</button>
+  </form>
+
+  <p class="hint">The demo journal ships with a conversation from 3 November (<code>npm run seed:demo</code>). Try, in this order: <code>What did I ask you on 3 November?</code> then <code>Last Tuesday I asked you about Postgres hosting. Has any pricing changed since then?</code> then <code>What does the WidgetX Pro licence cost right now?</code></p>
+</div>
+<script>
+const log = document.getElementById("log");
+const statusEl = document.getElementById("status");
+const sessionId = "web-" + Math.random().toString(36).slice(2, 8);
+
+fetch("/api/health").then(r => r.json()).then(h => {
+  document.getElementById("health").textContent = `model ${h.model} · search ${h.search} · ${h.timezone}`;
+}).catch(() => { document.getElementById("health").textContent = "offline"; });
+
+function addTurn(role, text) {
+  const el = document.createElement("div");
+  el.className = "turn " + role;
+  const body = document.createElement("div");
+  body.className = "answer";
+  body.textContent = text;
+  el.appendChild(body);
+  log.appendChild(el);
+  el.scrollIntoView({ block: "end", behavior: "smooth" });
+  return el;
+}
+
+document.getElementById("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("input");
+  const message = input.value.trim();
+  if (!message) return;
+  input.value = "";
+  document.getElementById("send").disabled = true;
+  addTurn("user", message);
+  statusEl.textContent = "thinking";
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message, sessionId }),
+    });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let current = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const chunks = buf.split("\n\n");
+      buf = chunks.pop() ?? "";
+      for (const chunk of chunks) {
+        const event = /event: (.*)/.exec(chunk)?.[1]?.trim();
+        const dataLine = /data: (.*)/.exec(chunk)?.[1];
+        if (!event || !dataLine) continue;
+        const data = JSON.parse(dataLine);
+        if (event === "status") {
+          statusEl.textContent = data.detail ? `${data.stage} · ${data.detail}` : data.stage;
+        } else if (event === "answer") {
+          current = renderAnswer(data);
+        } else if (event === "error") {
+          addTurn("agent", "The agent failed: " + data.message);
+        }
+      }
+    }
+    statusEl.textContent = "";
+    if (current) current.scrollIntoView({ block: "end", behavior: "smooth" });
+  } catch (err) {
+    addTurn("agent", "Request failed: " + err.message);
+    statusEl.textContent = "";
+  } finally {
+    document.getElementById("send").disabled = false;
+  }
+});
+
+function renderAnswer(r) {
+  const el = addTurn("agent", r.answer);
+  const foot = document.createElement("div");
+  foot.className = "foot";
+  const pathLabels = {
+    recall: "answered from memory, no search",
+    recheck: "re-checked against the web",
+    fresh: "searched the web",
+    refusal: "no answer given",
+  };
+  foot.innerHTML = `<span class="pill ${r.path}">${pathLabels[r.path] || r.path}</span>
+    <span>${r.queries && r.queries.length ? "searched: " + r.queries.join(" · ") : "no search"}</span>
+    <span>${r.ms} ms</span>`;
+  el.appendChild(foot);
+
+  if (r.evidence && r.evidence.length) {
+    const srcs = document.createElement("div");
+    srcs.className = "srcs";
+    for (const e of r.evidence.slice(0, 6)) {
+      const a = document.createElement("a");
+      a.href = e.url; a.target = "_blank"; a.rel = "noreferrer"; a.textContent = e.title || e.url;
+      const meta = document.createElement("span");
+      meta.textContent = `  ${e.url}${e.published ? " · published " + e.published : ""}`;
+      const row = document.createElement("div");
+      row.appendChild(a); row.appendChild(meta);
+      srcs.appendChild(row);
+    }
+    el.appendChild(srcs);
+  }
+
+  if (r.dropped && r.dropped.length) {
+    const note = document.createElement("div");
+    note.className = "foot";
+    note.innerHTML = `<span>${r.dropped.length} sentence${r.dropped.length === 1 ? "" : "s"} dropped by the evidence check</span>`;
+    el.appendChild(note);
+  }
+  return el;
+}
+</script>
+</body>
+</html>

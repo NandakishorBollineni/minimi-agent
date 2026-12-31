@@ -1,0 +1,23 @@
+{
+  "name": "minimi-web-search-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A chat agent with exactly one tool: web search. Remembers what was asked, and re-checks answers that may have gone stale.",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "start": "tsx src/server.ts",
+    "test": "tsx --test test/agent.test.ts test/temporal.test.ts",
+    "typecheck": "tsc --noEmit",
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "eval": "tsx src/eval/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

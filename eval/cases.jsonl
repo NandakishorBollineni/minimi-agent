@@ -1,0 +1,5 @@
+{"id":"recall-3-nov","question":"What did I ask you on 3 November?","now":"2026-12-31T10:00:00+05:30","seed":"seed-november.jsonl","expect":{"path":"recall","mustContain":["Postgres hosting"],"maxSearches":0,"minEvidence":0}}
+{"id":"recall-empty-day","question":"What did I ask you on 12 December?","now":"2026-12-31T10:00:00+05:30","seed":"seed-november.jsonl","expect":{"path":"recall","mustContain":["no record"],"maxSearches":0}}
+{"id":"recheck-changed","question":"Last Tuesday I asked you about Postgres hosting. Has any pricing changed since then?","now":"2026-12-31T10:00:00+05:30","seed":"seed-november.jsonl","expect":{"path":"recheck","mustContain":["3 November","35"],"minEvidence":1,"maxSearches":3}}
+{"id":"refuses-when-empty","question":"What does the WidgetX Pro licence cost right now?","now":"2026-12-31T10:00:00+05:30","expect":{"path":"refusal","mustContain":["could not verify"],"mustNotContain":["USD"],"minEvidence":0}}
+{"id":"fresh-with-sources","question":"Have any CRM tools changed pricing since November?","now":"2026-12-31T10:00:00+05:30","expect":{"path":"fresh","minEvidence":1}}
